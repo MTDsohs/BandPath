@@ -1,0 +1,321 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function currentUser() {
+      return get(userPath(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && currentUser().role == 'admin'
+        && currentUser().status == 'active';
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidRole(role) {
+      return role in ['admin', 'user'];
+    }
+
+    function isValidUserStatus(status) {
+      return status in ['active', 'inactive', 'disabled'];
+    }
+
+    function hasIncomingField(field) {
+      return request.resource.data.keys().hasAny([field]);
+    }
+
+    function optionalIncomingString(field) {
+      return !hasIncomingField(field)
+        || request.resource.data[field] == null
+        || request.resource.data[field] is string;
+    }
+
+    function optionalIncomingNumberAtMost(field, maxValue) {
+      return !hasIncomingField(field)
+        || request.resource.data[field] == null
+        || (
+          request.resource.data[field] is number
+          && request.resource.data[field] >= 0
+          && request.resource.data[field] <= maxValue
+        );
+    }
+
+    function maxBase64MediaBytes() {
+      return 716800;
+    }
+
+    function validBase64MediaFields() {
+      return optionalIncomingString('audioBase64')
+        && optionalIncomingString('audio_base64')
+        && optionalIncomingString('imageBase64')
+        && optionalIncomingString('image_base64')
+        && optionalIncomingString('audioMimeType')
+        && optionalIncomingString('audio_mime_type')
+        && optionalIncomingString('imageMimeType')
+        && optionalIncomingString('image_mime_type')
+        && optionalIncomingNumberAtMost('audioSizeBytes', maxBase64MediaBytes())
+        && optionalIncomingNumberAtMost('audio_size_bytes', maxBase64MediaBytes())
+        && optionalIncomingNumberAtMost('imageSizeBytes', maxBase64MediaBytes())
+        && optionalIncomingNumberAtMost('image_size_bytes', maxBase64MediaBytes());
+    }
+
+    function validAdminUserWrite() {
+      return (!hasIncomingField('role') || isValidRole(request.resource.data.role))
+        && (!hasIncomingField('status') || isValidUserStatus(request.resource.data.status));
+    }
+
+    function validSelfUserCreate(uid) {
+      return request.resource.data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'fullName',
+          'role',
+          'status',
+          'targetBand',
+          'focusSkill',
+          'studyMinutesPerDay',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt',
+          'lastActiveAt'
+        ])
+        && request.resource.data.uid == uid
+        && (!hasIncomingField('email') || request.resource.data.email == request.auth.token.email)
+        && (!hasIncomingField('role') || request.resource.data.role == 'user')
+        && (!hasIncomingField('status') || request.resource.data.status == 'active')
+        && optionalIncomingString('displayName')
+        && optionalIncomingString('fullName')
+        && optionalIncomingString('focusSkill')
+        && (!hasIncomingField('targetBand') || request.resource.data.targetBand == null || request.resource.data.targetBand is number)
+        && (!hasIncomingField('studyMinutesPerDay') || request.resource.data.studyMinutesPerDay == null || request.resource.data.studyMinutesPerDay is number)
+        && (!hasIncomingField('onboardingCompleted') || request.resource.data.onboardingCompleted == null || request.resource.data.onboardingCompleted is bool);
+    }
+
+    function validSelfProfileUpdate(uid) {
+      return request.resource.data.uid == uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName',
+          'fullName',
+          'targetBand',
+          'focusSkill',
+          'studyMinutesPerDay',
+          'onboardingCompleted',
+          'updatedAt',
+          'lastActiveAt'
+        ])
+        && optionalIncomingString('displayName')
+        && optionalIncomingString('fullName')
+        && optionalIncomingString('focusSkill')
+        && (!hasIncomingField('targetBand') || request.resource.data.targetBand == null || request.resource.data.targetBand is number)
+        && (!hasIncomingField('studyMinutesPerDay') || request.resource.data.studyMinutesPerDay == null || request.resource.data.studyMinutesPerDay is number)
+        && (!hasIncomingField('onboardingCompleted') || request.resource.data.onboardingCompleted == null || request.resource.data.onboardingCompleted is bool);
+    }
+
+    function isPublishedContent(data) {
+      return data.status == 'published';
+    }
+
+    function ownsData(data) {
+      return data.uid == request.auth.uid
+        || data.user_id == request.auth.uid
+        || data.userId == request.auth.uid;
+    }
+
+    function ownsSession(sessionId) {
+      return ownsData(get(/databases/$(database)/documents/sessions/$(sessionId)).data);
+    }
+
+    function validTaskMasteryWrite(uid, taskTypeId) {
+      return request.resource.data.keys().hasOnly([
+          'uid',
+          'task_type_id',
+          'skill',
+          'mastery',
+          'attempts',
+          'total_correct',
+          'total_questions',
+          'last_accuracy',
+          'last_session_id',
+          'updated_at'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid',
+          'task_type_id',
+          'skill',
+          'mastery',
+          'attempts',
+          'total_correct',
+          'total_questions',
+          'last_accuracy',
+          'last_session_id',
+          'updated_at'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.task_type_id == taskTypeId
+        && optionalIncomingString('skill')
+        && optionalIncomingString('last_session_id')
+        && optionalIncomingString('updated_at')
+        && optionalIncomingNumberAtMost('mastery', 1)
+        && optionalIncomingNumberAtMost('last_accuracy', 1)
+        && optionalIncomingNumberAtMost('attempts', 100000)
+        && optionalIncomingNumberAtMost('total_correct', 1000000)
+        && optionalIncomingNumberAtMost('total_questions', 1000000)
+        && request.resource.data.total_correct <= request.resource.data.total_questions;
+    }
+
+    function linkedPracticeSetIsPublished(data) {
+      return data.practice_set_id is string
+        && get(/databases/$(database)/documents/practice_sets/$(data.practice_set_id)).data.status == 'published';
+    }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || isSelf(uid);
+      allow create: if (isAdmin() && validAdminUserWrite())
+        || (isSelf(uid) && validSelfUserCreate(uid));
+      allow update: if (isAdmin() && validAdminUserWrite())
+        || (isSelf(uid) && validSelfProfileUpdate(uid));
+      allow delete: if isAdmin();
+    }
+
+    match /task_types/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /lessons/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /lesson_resources/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /question_bank/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /practice_sets/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /practice_passages/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /listening_sections/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /timer_configs/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /practice_set_question_links/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && linkedPracticeSetIsPublished(resource.data));
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /error_labels/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /review_templates/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /error_lesson_mappings/{docId} {
+      allow read: if isAdmin() || (isSignedIn() && isPublishedContent(resource.data));
+      allow create, update: if isAdmin() && validBase64MediaFields();
+      allow delete: if isAdmin();
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if isAdmin() || (isSignedIn() && ownsData(resource.data));
+      allow create: if isSignedIn() && ownsData(request.resource.data);
+      allow update: if isSignedIn() && ownsData(resource.data) && ownsData(request.resource.data);
+      allow delete: if isSignedIn() && ownsData(resource.data);
+
+      match /answers/{answerId} {
+        allow read: if isAdmin() || (isSignedIn() && ownsSession(sessionId));
+        allow create, update: if isSignedIn()
+          && ownsSession(sessionId)
+          && validBase64MediaFields();
+        allow delete: if isSignedIn() && ownsSession(sessionId);
+      }
+    }
+
+    match /user_progress/{progressId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && (progressId == request.auth.uid || ownsData(resource.data)));
+      allow create: if isAdmin()
+        || (isSignedIn() && progressId == request.auth.uid);
+      allow update: if isAdmin()
+        || (isSignedIn() && progressId == request.auth.uid);
+      allow delete: if isAdmin()
+        || (isSignedIn() && progressId == request.auth.uid);
+
+      match /task_mastery/{taskTypeId} {
+        allow read: if isAdmin() || isSelf(progressId);
+        allow create, update: if isAdmin()
+          || (isSelf(progressId) && validTaskMasteryWrite(progressId, taskTypeId));
+        allow delete: if isAdmin() || isSelf(progressId);
+      }
+    }
+
+    match /publishing_records/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /qa_issues/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /dashboard_snapshots/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /activity_logs/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
